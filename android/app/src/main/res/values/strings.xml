@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">memlocker</string>
+    <string name="save_to">Save to memlocker</string>
+
+    <string name="join_title">Bring your memories to this phone</string>
+    <string name="join_text">1. On your computer, run\n    memlocker sync &lt;folder&gt;\n\n2. Get that folder onto this phone, for example with Syncthing or a USB cable.\n\n3. Choose the folder here. It holds only encrypted files.</string>
+    <string name="choose_folder">Choose folder</string>
+    <string name="change_folder">Choose another folder</string>
+    <string name="folder_chosen">Folder chosen. Now enter the passphrase of your vault.</string>
+
+    <string name="unlock_title">Unlock your memories</string>
+    <string name="passphrase">Passphrase</string>
+    <string name="unlock">Unlock</string>
+    <string name="unlocking">Unlocking…</string>
+
+    <string name="sync">Sync</string>
+    <string name="lock">Lock</string>
+    <string name="search">Search</string>
+    <string name="nothing_found">Nothing here yet.</string>
+    <string name="new_memory">New memory</string>
+    <string name="share_all">Share with an AI app</string>
+    <string name="share_chooser">Share with</string>
+    <string name="share_warning_title">Share these memories?</string>
+    <plurals name="share_warning">
+        <item quantity="one">%d memory leaves the vault as readable text. The app you pick, and the company behind it, can read it.</item>
+        <item quantity="other">%d memories leave the vault as readable text. The app you pick, and the company behind it, can read them.</item>
+    </plurals>
+    <string name="synced">Synced: sent %1$d, received %2$d.</string>
+    <string name="synced_damaged">Synced: sent %1$d, received %2$d. Damaged files ignored: %3$d.</string>
+    <string name="sync_failed">Saved on this phone, but not synced: %1$s</string>
+    <string name="pinned_mark">pinned</string>
+
+    <string name="edit_memory">Edit memory</string>
+    <string name="content">One fact worth remembering</string>
+    <string name="space">Space, such as work or home</string>
+    <string name="tags">Tags, separated by commas</string>
+    <string name="pinned">Pinned: always share this one first</string>
+    <string name="save">Save</string>
+    <string name="share">Share</string>
+    <string name="forget">Forget</string>
+    <string name="forget_question">Forget this memory on all of your devices?</string>
+    <string name="cancel">Cancel</string>
+    <string name="discard_question">Leave without saving?</string>
+    <string name="discard">Leave</string>
+
+    <string name="folder_gone">The sync folder cannot be reached. Choose it again.</string>
+    <string name="out_of_memory">This phone does not have enough free memory to unlock the vault. Close some apps and try again.</string>
+    <string name="unexpected">Something went wrong: %1$s</string>
+</resources>

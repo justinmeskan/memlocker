@@ -1,0 +1,89 @@
+name: Android
+
+on:
+  push:
+    paths:
+      - android/**
+      - src/**
+      - "!**/*.md"
+      - .github/workflows/android.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: android
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: gradle/actions/setup-gradle@d9d69bd53b82c40a04b07db222e699e178d0a04e # v6.5.0
+      - run: ./gradlew :core:test :app:assembleRelease
+      - run: ./interop.sh
+      - name: The app must not ask for any permission
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump permissions \
+            app/build/outputs/apk/release/app-release.apk | tee permissions
+          ! grep -q uses-permission permissions
+      - uses: actions/upload-artifact@v7
+        with:
+          name: memlocker-android
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/setup-gradle@d9d69bd53b82c40a04b07db222e699e178d0a04e # v6.5.0
+      - run: ./gradlew :app:lintRelease
+      - if: failure()
+        run: cat app/build/intermediates/lint_intermediate_text_report/release/*/*.txt
+
+  use-it:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - uses: actions/download-artifact@v7
+        with:
+          name: memlocker-android
+          path: android
+      - name: Allow hardware acceleration for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          working-directory: android
+          script: uv run python e2e.py app-release.apk screenshots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: android/screenshots

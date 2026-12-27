@@ -1,0 +1,56 @@
+name: Tests
+
+on:
+  push:
+    paths-ignore: ["android/**", "**/*.md", ".github/workflows/android.yml"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest }
+          - { name: Mac (Apple Silicon), os: macos-latest }
+          - { name: Mac (Intel), os: macos-15-intel }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked
+      - run: uv run ruff check . && uv run ruff format --check . && uv run mypy
+        if: runner.os == 'Linux'
+      - run: uv run pytest
+      - name: Real macOS Keychain
+        if: runner.os == 'macOS'
+        env:
+          MEMLOCKER_TEST_KEYCHAIN: "1"
+        run: uv run pytest -v tests/test_keychain.py
+      # This machine has a Rust compiler and a user's may not, so insist on a ready-made build.
+      - run: uv pip install --dry-run --only-binary cryptography --python 3.13 --target "$RUNNER_TEMP/dry" .
+      - name: Install the way the README says
+        run: |
+          mkdir -p ~/.cursor
+          ./install.sh --yes || test "$RUNNER_OS" = Linux # which has no keychain here
+          grep memlocker ~/.cursor/mcp.json
+      - name: Use what was installed, without a passphrase
+        if: runner.os == 'macOS'
+        run: |
+          memlocker="$(uv tool dir --bin)/memlocker"
+          "$memlocker" add "hello from CI"
+          "$memlocker" search hello
