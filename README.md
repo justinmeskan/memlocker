@@ -10,6 +10,7 @@ own, not in a provider's account.
   Code and Cursor.
 - **Encrypted at rest** with AES-256-GCM. Your passphrase goes through Argon2id.
 - **No account, no telemetry, no network code.** A test fails the build if any is added.
+  (Phone access is a [separate, optional package](remote/README.md) that you install yourself.)
 - **Yours to take.** Export to plain JSON whenever you like.
 
 > **Status: 0.1, new and not independently audited.** Keep backups.
@@ -140,3 +141,4 @@ MEMLOCKER_TEST_KEYCHAIN=1 uv run pytest tests/test_keychain.py   # uses your rea
 | `apps.py`    | Finds AI apps and connects them                              |
 | `cli.py`     | The commands                                                 |
 | `android/`   | The Android app, with its own implementation of the format   |
+| `remote/`    | Optional and separate: HTTP access behind OAuth sign-in      |

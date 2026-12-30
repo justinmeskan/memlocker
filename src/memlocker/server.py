@@ -95,11 +95,15 @@ class _Session:
 
 
 def build_server(
-    path: Path | None = None, *, only_space: str | None = None, read_only: bool = False
+    path: Path | None = None,
+    *,
+    only_space: str | None = None,
+    read_only: bool = False,
+    mcp: MCPServer | None = None,
 ) -> MCPServer:
     """`only_space` and `read_only` limit what one AI app can reach. Both are enforced here;
-    the model is not trusted to respect them."""
-    mcp = MCPServer("memlocker", version=__version__, instructions=INSTRUCTIONS)
+    the model is not trusted to respect them. Pass `mcp` to add the tools to an existing server."""
+    mcp = mcp or MCPServer("memlocker", version=__version__, instructions=INSTRUCTIONS)
     session = _Session(path)
 
     def scope(requested: str | None) -> str | None:

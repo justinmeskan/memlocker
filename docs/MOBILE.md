@@ -1,7 +1,8 @@
 # Plan: phones, and how the project can earn money
 
-Built so far: the free [Android app](../android/README.md), which syncs through a folder. The relay
-and the tunnel below do not exist yet.
+Built so far: the free [Android app](../android/README.md), which syncs through a folder, and the
+OAuth sign-in that the tunnel needs ([remote/](../remote/README.md), not yet reviewed by an
+outsider). The relay and the hosted tunnel below do not exist yet.
 
 ## The rule
 
