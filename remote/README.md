@@ -1,28 +1,43 @@
 # memlocker-remote
 
-Optional. Lets an AI app that can only reach *remote* MCP servers, such as Claude on a phone, use
-the memlocker on your own computer. You sign in with GitHub, Google, Facebook or X.
+Optional. Lets Claude on your phone use the memlocker on your own computer.
 
 > **Status: experimental, and not reviewed by an outside security expert.** This puts a door to
 > your memories on the internet. Try it with a test vault first (`MEMLOCKER_HOME=/tmp/test`).
 
-## Set up
-
-You need a tunnel that gives a **fixed** https address to a port on your computer, for example a
-named Cloudflare Tunnel or Tailscale Funnel. From a copy of this repository:
+## Set up: one command
 
 ```bash
-uv tool install ./remote --with-editable .
-
-memlocker-remote url https://mem.example.com   # your tunnel's address
-memlocker-remote add github                    # tells you what to create, and where
-memlocker-remote serve                         # leave this running; tunnel to port 8765
-
-# in a second terminal:
-memlocker-remote link github                   # prints a link that works once: open it
+curl -LsSf https://raw.githubusercontent.com/justinmeskan/memlocker/main/install.sh | sh -s -- --phone
 ```
 
-Then add `https://mem.example.com/mcp` as a custom connector in your AI app and sign in.
+It installs memlocker and [Tailscale](https://tailscale.com), starts a small server in the
+background, and shows you **an address and a one-time code**. What is left for you:
+
+1. Sign in to Tailscale (free), and click the button that allows Funnel.
+2. In Claude: Customize > Connectors, add a custom connector, and paste the address.
+3. Type the code on the page that opens.
+
+Your computer must be on. On a Mac, setup can keep it awake while it is plugged in.
+
+| You want to...            | Command                              |
+| ------------------------- | ------------------------------------ |
+| connect another app       | `memlocker-remote code`              |
+| see who has access        | `memlocker-remote accounts`          |
+| sign every app out        | `memlocker-remote signout`           |
+| limit what it can reach   | `memlocker-remote setup --space work --read-only` |
+| switch it all off         | `memlocker-remote stop`              |
+
+## Advanced: sign in with GitHub, Google, Facebook or X
+
+You can use an account instead of a code. You can also bring your own tunnel instead of Tailscale:
+give its address with `memlocker-remote url https://...` and run `memlocker-remote serve`.
+
+```bash
+memlocker-remote add github      # tells you what to create, and where
+memlocker-remote setup           # restarts the server, so that it knows
+memlocker-remote link github     # prints a link that works once: open it
+```
 
 | Provider | Create the OAuth app at                        | Good to know                            |
 | -------- | ---------------------------------------------- | --------------------------------------- |
@@ -36,8 +51,8 @@ to addresses that were registered with it.
 
 ## Who gets in
 
-- **Only accounts you linked.** The first stranger to find the address does not become the owner.
-  Accounts are recognised by the provider's permanent id, never by e-mail address or user name.
+- **Only you**, with a one-time code from your computer or an account you linked. The first stranger to find the address does not become the owner.
+  Codes last an hour, work once, and are far too long to guess. Accounts are recognised by the provider's permanent id, never by e-mail address or user name.
 - **Only apps at claude.ai and claude.com**, or on your own computer. `serve --allow-app HOST` adds
   another one.
 - **Only after a click** on a page that names the app and where the access goes.
@@ -53,8 +68,10 @@ hashes of codes and tokens. It holds no memories, and the providers' tokens are 
 
 ## What this does not protect against
 
-- **Your tunnel.** If the tunnel company ends HTTPS on its own servers, as Cloudflare does, it can
-  technically read what passes through. Tailscale Funnel ends HTTPS on your computer.
+- **Your tunnel.** Tailscale Funnel ends HTTPS on your computer, so Tailscale passes along
+  encrypted data. A tunnel that ends HTTPS on its own servers, as Cloudflare does, can technically
+  read it.
+- **Your Tailscale account.** Whoever takes it over controls where your address leads.
 - **Whoever takes over your GitHub, Google, ... account.** Turn on two-factor sign-in there.
 - **The AI app.** What it looks up goes to its provider, as always.
 

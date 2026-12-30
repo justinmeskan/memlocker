@@ -1,8 +1,9 @@
 # Plan: phones, and how the project can earn money
 
 Built so far: the free [Android app](../android/README.md), which syncs through a folder, and the
-OAuth sign-in that the tunnel needs ([remote/](../remote/README.md), not yet reviewed by an
-outsider). The relay and the hosted tunnel below do not exist yet.
+[remote/](../remote/README.md) package, which gives AI apps on a phone direct access through
+Tailscale Funnel and an OAuth sign-in (not yet reviewed by an outsider). The relay and the hosted
+tunnel below do not exist yet.
 
 ## The rule
 

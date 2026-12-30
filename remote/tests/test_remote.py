@@ -255,6 +255,58 @@ async def test_consent_cannot_be_forged(world):
     assert (await world.new_browser().post("/signin", data=fields)).status_code == 400
 
 
+async def type_code(world, client_id, code):
+    page_url = await world.start(client_id)
+    page = await world.browser.get(page_url)
+    fields = dict(re.findall(r'name=(\w+) value="([^"]*)"', page.text))
+    return await world.browser.post("/signin", data={**fields, "code": code})
+
+
+async def test_one_time_code_signs_in_once(world):
+    code = auth_module.new_pair_code(world.store)
+    client_id = (await world.register()).json()["client_id"]
+    assert (await type_code(world, client_id, "WRONG-WRONG")).status_code == 400
+    assert (await type_code(world, client_id, "")).status_code == 400
+    reply = await type_code(world, client_id, f" {code.lower()} ")
+    answer = dict(parse_qsl(urlsplit(reply.headers["location"]).query))
+    tokens = (await world.redeem(client_id, answer["code"])).json()
+    assert (await world.mcp(tokens["access_token"])).status_code == 200
+    assert (await type_code(world, client_id, code)).status_code == 400
+    (subject,) = world.store.all("identity")
+    assert cli.main(["unlink", subject]) == 0
+    assert (await world.mcp(tokens["access_token"])).status_code == 401
+
+
+async def test_only_the_newest_code_counts_and_it_expires(world, monkeypatch):
+    client_id = (await world.register()).json()["client_id"]
+    old = auth_module.new_pair_code(world.store)
+    auth_module.new_pair_code(world.store)
+    assert (await type_code(world, client_id, old)).status_code == 400
+    monkeypatch.setattr(auth_module, "PAIR_TTL", -1)
+    late = auth_module.new_pair_code(world.store)
+    assert (await type_code(world, client_id, late)).status_code == 400
+
+
+async def test_code_guesses_run_out(world):
+    client_id = (await world.register()).json()["client_id"]
+    page = await world.browser.get(await world.start(client_id))
+    fields = dict(re.findall(r'name=(\w+) value="([^"]*)"', page.text))
+    for _ in range(auth_module.MAX_GUESSES):
+        await world.browser.post("/signin", data={**fields, "code": "WRONG-WRONG"})
+    code = auth_module.new_pair_code(world.store)
+    reply = await world.browser.post("/signin", data={**fields, "code": code})
+    assert reply.status_code == 400  # start again
+
+
+async def test_code_does_not_link_accounts(world):
+    code = auth_module.new_pair_code(world.store)
+    world.store.put("link", digest("one-time"), {"provider": "github"}, ttl=600)
+    page = await world.browser.get("/link?code=one-time", follow_redirects=True)
+    fields = dict(re.findall(r'name=(\w+) value="([^"]*)"', page.text))
+    reply = await world.browser.post("/signin", data={**fields, "code": code})
+    assert reply.status_code == 400 and not world.store.all("identity")
+
+
 async def test_code_needs_pkce_and_works_once(world):
     await world.link()
     client_id, answer = await world.sign_in()

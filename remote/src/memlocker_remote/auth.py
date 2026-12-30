@@ -4,8 +4,8 @@
 
 The MCP library speaks the protocol (PKCE, client checks, metadata). This file decides:
 
-- Only accounts linked beforehand, from the owner's own computer, get in. There is no "first one
-  to sign in becomes the owner".
+- Only the owner gets in: with a one-time code shown on their own computer, or with an account
+  that was linked from there. There is no "first one to sign in becomes the owner".
 - Anyone can register an app, so an app gets nothing without a click on a page that names where
   the access goes, and only known hosts (claude.ai, ...) can receive it.
 - The browser that clicked must be the one that comes back from the provider.
@@ -57,7 +57,19 @@ CODE_TTL = 5 * MINUTE
 SIGN_IN_TTL = 10 * MINUTE
 ACCESS_TTL = HOUR
 REFRESH_TTL = 30 * DAY
+PAIR_TTL = HOUR
 MAX_WAITING = 500
+MAX_GUESSES = 10
+ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"  # nothing that looks like something else
+
+
+def new_pair_code(store: Store) -> str:
+    """A code to type on the sign-in page. It works once. With 30**10 possible codes, guessing
+    one within the hour that it lasts is hopeless, however fast the attacker's connection."""
+    code = "".join(secrets.choice(ALPHABET) for _ in range(10))
+    store.delete_kinds("pair")  # only the newest one counts
+    store.put("pair", digest(code), {}, ttl=PAIR_TTL)
+    return f"{code[:5]}-{code[5:]}"
 
 
 @dataclass(slots=True)
@@ -72,6 +84,7 @@ class _Waiting:
     browser: str = ""  # digest of the cookie
     provider: str = ""
     verifier: str = field(default_factory=lambda: secrets.token_urlsafe(48))
+    guesses: int = 0
     expires: float = field(default_factory=lambda: time.time() + SIGN_IN_TTL)
 
 
@@ -177,11 +190,22 @@ class Auth(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, Acc
             f'<button name="provider" value="{k}">Continue with {PROVIDERS[k].name}</button>'
             for k in names
         )
-        response = _page(
-            f"{text}</p><form method=post action=/signin>"
+        form = (
+            "<form method=post action=/signin>"
             f'<input type=hidden name=request value="{html.escape(key)}">'
-            f'<input type=hidden name=form value="{waiting.form}">{buttons}</form><p>'
+            f'<input type=hidden name=form value="{waiting.form}">'
         )
+        if waiting.params is not None:
+            text += (
+                f"</p>{form}<label>One-time code from your computer"
+                "<input name=code required maxlength=20 autocomplete=one-time-code "
+                "autocapitalize=characters spellcheck=false placeholder=ABCDE-FGHJK></label>"
+                "<button>Allow</button></form>"
+                "<p><small>No code? On your computer, run: memlocker-remote code</small>"
+            )
+        if buttons:
+            text += f"</p>{form}{buttons}</form><p>"
+        response = _page(text)
         response.set_cookie(
             COOKIE, cookie, max_age=SIGN_IN_TTL, secure=True, httponly=True, samesite="lax"
         )
@@ -196,9 +220,11 @@ class Auth(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, Acc
             waiting is None
             or not cookie
             or not hmac.compare_digest(str(form.get("form", "")).encode(), waiting.form.encode())
-            or provider_key not in self._credentials
-            or waiting.only not in ("", provider_key)
         ):
+            return _page("That did not work. Start again from your AI app.", status=400)
+        if "code" in form and waiting.params is not None:
+            return await self._pair(key, waiting, waiting.params, str(form["code"]))
+        if provider_key not in self._credentials or waiting.only not in ("", provider_key):
             return _page("That did not work. Start again from your AI app.", status=400)
         # A new state for every attempt: the one in the page's address is not a secret.
         del self._waiting[key]
@@ -214,6 +240,26 @@ class Auth(OAuthAuthorizationServerProvider[AuthorizationCode, RefreshToken, Acc
                 waiting.verifier,
             )
         )
+
+    async def _pair(
+        self, key: str, waiting: _Waiting, params: AuthorizationParams, typed: str
+    ) -> Response:
+        code = "".join(c for c in typed.upper() if c in ALPHABET)
+        if self.store.take("pair", digest(code)) is None:
+            waiting.guesses += 1
+            if waiting.guesses >= MAX_GUESSES:
+                del self._waiting[key]
+            return _page(
+                "That code is wrong, was used, or is over an hour old. Go back to try again. "
+                "To get a new one, run this on your computer: memlocker-remote code",
+                status=400,
+            )
+        del self._waiting[key]
+        client = await self.get_client(waiting.client_id)
+        name = f"{((client.client_name if client else None) or 'app')[:60]}, with a code"
+        identity = Identity("code", secrets.token_hex(4), name)
+        self.store.put("identity", identity.subject, {"name": identity.name})
+        return self._grant(waiting, params, identity)
 
     def callback_url(self, provider: str) -> str:
         return f"{self.url}/callback/{provider}"
@@ -376,6 +422,9 @@ _STYLE = (
     "body{font:17px/1.5 system-ui;max-width:26rem;margin:12vh auto;padding:0 1.2rem;"
     "color-scheme:light dark}button{display:block;width:100%;margin:.6rem 0;padding:.8rem;"
     "font:inherit;border:1px solid #8888;border-radius:.6rem;cursor:pointer}"
+    "input:not([type=hidden]){display:block;box-sizing:border-box;width:100%;margin:.4rem 0;"
+    "padding:.8rem;font:1.3rem ui-monospace,monospace;text-align:center;border:1px solid #8888;"
+    "border-radius:.6rem}"
 )
 _HEADERS = {
     "Cache-Control": "no-store",

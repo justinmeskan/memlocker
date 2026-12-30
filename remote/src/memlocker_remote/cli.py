@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import secrets
+import socket
 import sqlite3
 import sys
+import time
 from collections.abc import Sequence
 
+import httpx2 as httpx
+from memlocker import keys
 from memlocker.errors import MemlockerError
+from memlocker.vault import Vault
 
-from .auth import DEFAULT_APPS, SIGN_IN_TTL, Auth
+from . import service, tailscale
+from .auth import DEFAULT_APPS, SIGN_IN_TTL, Auth, new_pair_code
 from .providers import (
     PROVIDERS,
     Credentials,
@@ -27,6 +34,151 @@ def _url(store: Store) -> str:
     if saved is None:
         raise MemlockerError("First tell me your address: memlocker-remote url https://...")
     return str(saved["value"])
+
+
+def _yes(question: str, *, assume: bool, default: bool = True) -> bool:
+    if assume:
+        return True
+    answer = input(f"{question} [{'Y/n' if default else 'y/N'}] ").strip().casefold()
+    return default if not answer else answer in ("y", "yes")
+
+
+def cmd_setup(args: argparse.Namespace, store: Store) -> None:
+    """Everything, from nothing to a working address. Running it again is safe."""
+    if sys.platform not in ("darwin", "linux"):
+        raise MemlockerError("This works on macOS and Linux only, for now.")
+    print("This lets Claude on your phone use the memories on this computer.")
+    print("It puts a sign-in page on the internet, and only your one-time code opens it.")
+    print("It is new, and no outside security expert has checked it yet.")
+    if not _yes("Continue?", assume=args.yes, default=False):
+        print("Nothing was changed.")
+        return
+
+    print("\nStep 1 of 4: your vault")
+    _check_vault()
+    print("  Found, and unlocked.")
+
+    print("\nStep 2 of 4: Tailscale, which gives this computer a safe address")
+    command = tailscale.find()
+    if command is None:
+        if not _yes("  Install Tailscale? It is free.", assume=args.yes):
+            raise MemlockerError("Tailscale is needed for this. Nothing was opened.")
+        tailscale.install()
+        command = tailscale.find()
+        if command is None:
+            raise MemlockerError("Tailscale was not found after installing it. Run this again.")
+    tailscale.sign_in(command)
+    url = tailscale.address(command)
+    _close_own_funnel(store)  # from an earlier setup; it opens again when the server answers
+    if taken := tailscale.targets(command):
+        raise MemlockerError(
+            f"{url} already leads to {', '.join(taken.values())}, and I will not take it over. "
+            "To see what that is, run: tailscale serve status"
+        )
+    print(f"  Signed in. Your address: {url}")
+
+    print("\nStep 3 of 4: the memlocker server")
+    keep_awake = sys.platform == "darwin" and _yes(
+        "  Keep this Mac awake while it is plugged in? Your phone needs that.", assume=args.yes
+    )
+    store.put("setting", "url", {"value": url})
+    store.put("setting", "port", {"value": args.port})
+    _start_server(args, url, keep_awake=keep_awake)
+    print("  Running, and it starts by itself when you log in.")
+
+    print("\nStep 4 of 4: opening the address")
+    print("  If a page opens, click the button there to allow Funnel.")
+    tailscale.open_funnel(command, args.port)
+    if _answers(url, url, seconds=60):
+        print("  It works.")
+    else:
+        print("  Not reachable yet. A new address can take 10 minutes to start working.")
+
+    code = new_pair_code(store)
+    print("\nDone. Now in Claude, on your phone or the web:")
+    print("  1. Go to Customize > Connectors, and add a custom connector.")
+    print(f"  2. Its address:    {url}/mcp")
+    print(f"  3. Your code:      {code}   (works once, for one hour)")
+    print("\nNever give the code to anybody. For a new one: memlocker-remote code")
+    print("To switch it all off: memlocker-remote stop")
+
+
+def _start_server(args: argparse.Namespace, url: str, *, keep_awake: bool) -> None:
+    service.stop()
+    _check_port(args.port)
+    arguments = ["--port", str(args.port)]
+    if args.space:
+        arguments += ["--space", args.space]
+    if args.read_only:
+        arguments += ["--read-only"]
+    service.start(arguments, keep_awake=keep_awake)
+    if not _answers(f"http://127.0.0.1:{args.port}", url, seconds=20):
+        service.stop()
+        raise MemlockerError(f"The server did not start. Look in {service.log_path()}.")
+
+
+def _close_own_funnel(store: Store) -> None:
+    command = tailscale.find()
+    saved = store.get("setting", "port")
+    if command and saved and tailscale.is_ours(command, saved["value"]):
+        tailscale.close_funnel(command)
+
+
+def _check_vault() -> None:
+    if os.environ.get(keys.PASSPHRASE_ENV):
+        raise MemlockerError(
+            f"{keys.PASSPHRASE_ENV} is set, and I will not write your passphrase into a settings "
+            "file. Run `memlocker-remote serve` yourself, behind a tunnel of your choice."
+        )
+    try:
+        with Vault() as vault:
+            keys.unlock(vault)
+    except MemlockerError as exc:
+        raise MemlockerError(f"{exc} Then run this again.") from exc
+
+
+def _check_port(port: int) -> None:
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            raise MemlockerError(
+                f"Another program uses port {port}. Add --port with another number."
+            ) from None
+
+
+def _answers(base: str, url: str, *, seconds: int) -> bool:
+    """Whether our own server, and not some other one, answers there."""
+    host = url.removeprefix("https://")
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            reply = httpx.get(
+                f"{base}/.well-known/oauth-protected-resource/mcp",
+                headers={"Host": host},
+                timeout=5,
+                trust_env=base == url,  # a proxy has no business on the way to this computer
+            )
+            if reply.status_code == 200 and reply.json().get("resource") == f"{url}/mcp":
+                return True
+        except (httpx.HTTPError, ValueError):
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def cmd_code(_: argparse.Namespace, store: Store) -> None:
+    print(f"Connector address:  {_url(store)}/mcp")
+    print(f"One-time code:      {new_pair_code(store)}   (works once, for one hour)")
+    print("Never give it to anybody.")
+
+
+def cmd_stop(_: argparse.Namespace, store: Store) -> None:
+    service.stop()  # first, so that nothing answers even if the next step fails
+    _signout(store)
+    _close_own_funnel(store)
+    print("Off. Every app is signed out, and your memories are untouched.")
 
 
 def cmd_url(args: argparse.Namespace, store: Store) -> None:
@@ -86,8 +238,15 @@ def cmd_unlink(args: argparse.Namespace, store: Store) -> None:
     print("Unlinked. Apps that signed in with it lost access.")
 
 
+def _signout(store: Store) -> None:
+    store.delete_kinds("code", "access", "refresh", "client", "pair", "link")
+    for subject in store.all("identity"):
+        if subject.startswith("code:"):  # a code works once, so nobody can come back as this
+            store.delete("identity", subject)
+
+
 def cmd_signout(_: argparse.Namespace, store: Store) -> None:
-    store.delete_kinds("code", "access", "refresh", "client")
+    _signout(store)
     print("Every app is signed out.")
 
 
@@ -98,11 +257,9 @@ def cmd_serve(args: argparse.Namespace, store: Store) -> None:
 
     url = _url(store)
     credentials = {k: c for k in PROVIDERS if (c := load_credentials(k))}
-    if not credentials:
-        raise MemlockerError("No sign-in is set up. Run: memlocker-remote add github")
     auth = Auth(store, url, credentials, apps=DEFAULT_APPS | {a.lower() for a in args.allow_app})
     app = build_app(auth, only_space=args.space, read_only=args.read_only)
-    print(f"Sign-in: {', '.join(PROVIDERS[k].name for k in credentials)}")
+    print(f"Sign-in: {', '.join(['one-time code', *(PROVIDERS[k].name for k in credentials)])}")
     print(f"Point your tunnel for {url} at http://127.0.0.1:{args.port}")
     # Loopback only: the tunnel adds HTTPS. No access log, because addresses contain codes.
     uvicorn.run(
@@ -125,7 +282,14 @@ def _parser() -> argparse.ArgumentParser:
         sub.set_defaults(run=run)
         return sub
 
-    command("url", cmd_url, "Set the public https address of your tunnel").add_argument("url")
+    sub = command("setup", cmd_setup, "Set up everything: start here")
+    sub.add_argument("--port", type=int, default=8765)
+    sub.add_argument("--space", help="only show this space")
+    sub.add_argument("--read-only", action="store_true", help="do not let apps write")
+    sub.add_argument("--yes", action="store_true", help="ask nothing, and accept everything")
+    command("code", cmd_code, "Show a new one-time code, to connect another app")
+    command("stop", cmd_stop, "Switch it all off")
+    command("url", cmd_url, "Set the address of your own tunnel").add_argument("url")
     for name, run, text in (
         ("add", cmd_add, "Set up sign-in with a provider"),
         ("remove", cmd_remove, "Forget a provider's client ID and secret"),

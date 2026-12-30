@@ -10,7 +10,7 @@ own, not in a provider's account.
   Code and Cursor.
 - **Encrypted at rest** with AES-256-GCM. Your passphrase goes through Argon2id.
 - **No account, no telemetry, no network code.** A test fails the build if any is added.
-  (Phone access is a [separate, optional package](remote/README.md) that you install yourself.)
+  (Phone access is a [separate, optional package](remote/README.md).)
 - **Yours to take.** Export to plain JSON whenever you like.
 
 > **Status: 0.1, new and not independently audited.** Keep backups.
@@ -41,6 +41,9 @@ That is all. It installs what is needed, creates your vault, finds your AI apps 
 Press Enter at every question if you are unsure, and **write down what it tells you to write down**.
 Then restart your AI app and say: *"Remember that I like short answers."*
 
+At the end it asks whether you want your memories **in Claude on your phone** too. Say yes, and it
+sets that up as well: see [memlocker-remote](remote/README.md) for what happens and the risks.
+
 It can connect Claude Desktop, Claude Code, Cursor, Windsurf, LM Studio, Gemini CLI and Codex. It
 keeps your other settings, and saves the original file next to the changed one.
 
@@ -51,6 +54,7 @@ keeps your other settings, and saves the original file next to the changed one.
 | disconnect your apps                 | `memlocker disconnect`                   |
 | connect some other app by hand       | `memlocker config`                       |
 | update to the newest version         | run the install line again               |
+| use it from Claude on your phone     | run the install line again and answer yes |
 | remove the program (not your vault)  | `memlocker disconnect`, then `uv tool uninstall memlocker` |
 
 If your terminal cannot find `memlocker`, open a new one. If macOS asks whether Python may use the
